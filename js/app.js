@@ -93,24 +93,70 @@ function prepareStyle(style) {
   return audio.styleReady;
 }
 
+function updateMicUi() {
+  const b = $('btnMic');
+  if (!b) return;
+  b.classList.toggle('on', !!audio.micOn);
+  b.setAttribute('aria-pressed', String(!!audio.micOn));
+}
+
+function micProblem(err) {
+  const name = (err && err.name) || 'Error';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return '🎤 Mic is blocked. iPad Settings > Apps > Safari > Microphone > Allow, then tap 🎤 again.';
+  }
+  if (name === 'NotFoundError') return '🎤 No microphone found on this device.';
+  return `🎤 Mic did not start (${name}: ${(err && err.message) || 'unknown'}).`;
+}
+
 async function ensureMic() {
   if (!settings.mic || audio.micFailed) return false;
   if (audio.micOn) return true;
   try {
     await audio.ears.start();
     audio.micOn = true;
+    updateMicUi();
     return true;
   } catch (err) {
     console.warn('Kippi: mic unavailable', err);
     audio.micFailed = true;
-    oops('🎤 Mic is off. Tap the pads!');
+    updateMicUi();
+    oops(micProblem(err), 9000);
     return false;
   }
+}
+
+/** The 🎤 button: asks for the mic directly inside the tap (iPad only shows its prompt from a tap). */
+function toggleMic() {
+  unlockAudio();
+  if (audio.micOn) {
+    settings.mic = false;
+    progress.setSetting('mic', false);
+    stopMic();
+    oops('🎤 Mic off. Tap the pads!');
+    return;
+  }
+  settings.mic = true;
+  progress.setSetting('mic', true);
+  audio.micFailed = false;
+  const opt = $('optMic');
+  if (opt) opt.setAttribute('aria-checked', 'true');
+  const begin = audio.ears ? audio.ears.start() : ensureEngine().then(() => audio.ears.start());
+  begin.then(() => {
+    audio.micOn = true;
+    updateMicUi();
+    oops('🎤 Listening! Play your drums.');
+  }).catch((err) => {
+    console.warn('Kippi: mic unavailable', err);
+    updateMicUi();
+    oops(micProblem(err), 9000);
+  });
 }
 
 function stopMic() {
   try { audio.ears && audio.ears.stop(); } catch { /* ignore */ }
   audio.micOn = false;
+  updateMicUi();
 }
 
 // tiny helper sounds (count-in click, slow-stage click, win chime) — not part of the band
@@ -384,6 +430,13 @@ function padHit(drum, ev) {
 
 /** Single path for mic onsets and pad taps. info.source is 'mic' or 'tap' (ears.js). */
 function onEarsHit(time, info) {
+  if (!info || info.source !== 'tap') {
+    const b = $('btnMic');
+    if (b) {
+      b.classList.add('heard');
+      setTimeout(() => b.classList.remove('heard'), 90);
+    }
+  }
   if (!take || !take.recording) return;
   take.played.push({ t: time, src: info && info.source === 'tap' ? 'tap' : 'mic' });
 }
@@ -578,6 +631,8 @@ function wireSettings() {
     if (e.target === $('settings')) $('settings').hidden = true;
   });
 
+  $('btnMic').addEventListener('click', toggleMic);
+
   $('optMic').addEventListener('click', () => {
     settings.mic = !settings.mic;
     progress.setSetting('mic', settings.mic);
@@ -605,6 +660,7 @@ function wireSettings() {
       settings.latencyMs = ms;
       progress.setSetting('latencyMs', ms);
       audio.micOn = true; // calibrate() opened the mic
+      updateMicUi();
       status.textContent = `Saved: ${ms} ms`;
     } catch (err) {
       console.warn('Kippi: calibration failed', err);
