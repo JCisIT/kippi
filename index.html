@@ -34,7 +34,7 @@
         <button id="btnBack" class="round back" aria-label="Home">🏠</button>
         <div class="beat-title"><span id="beatEmoji" class="beat-emoji"></span><span id="beatName" class="beat-name"></span><span id="beatTempo" class="beat-tempo"></span></div>
         <nav id="stages" class="stages" aria-label="Stages"></nav>
-        <button id="btnMic" class="round mic" aria-label="Microphone" aria-pressed="false">🎤</button>
+        <button id="btnMic" class="round mic" aria-label="Microphone" aria-pressed="false"><span>🎤</span><small id="micStatus">Off</small></button>
       </header>
 
       <section class="gridwrap">
@@ -89,7 +89,7 @@
   </div>
 
   <div id="rotate" class="rotate" aria-hidden="true"><span>📱</span><b>↻</b></div>
-  <div id="oops" class="oops" hidden></div>
+  <div id="oops" role="status" class="oops" hidden></div>
 
   <noscript><p style="padding:24px;font:20px sans-serif">Kippi needs JavaScript.</p></noscript>
   <script nomodule>document.body.insertAdjacentHTML('afterbegin','<p style="padding:24px;font:20px sans-serif">Kippi needs a newer iPad (iPadOS 15 or later).</p>');</script>

@@ -521,3 +521,42 @@ test('calibrated latency shifts the own-playback windows; setLatencyMs works', a
   pump2(4);
   assert.equal(got2.length, 1);
 });
+
+test('a late permission grant releases only the cancelled stream', async () => {
+  const old = fakeStream();
+  const current = fakeStream();
+  let grant;
+  const pending = new Promise(resolve => { grant = resolve; });
+  let calls = 0;
+  const ears = createEars(makeFakeCtx(), {
+    forceScriptProcessor: true,
+    getUserMedia: () => ++calls === 1 ? pending : current,
+  });
+  const first = ears.start();
+  ears.stop();
+  await ears.start();
+  grant(old);
+  await assert.rejects(first, /cancelled/);
+  assert.equal(old.stopped, 1);
+  assert.equal(current.stopped, 0);
+  assert.equal(ears.running, true);
+  ears.stop();
+});
+
+test('an externally ended microphone clears listening state and permits retry', async () => {
+  let ended;
+  let notices = 0;
+  const track = { stop() {}, addEventListener(type, cb) { if (type === 'ended') ended = cb; } };
+  const ears = createEars(makeFakeCtx(), {
+    forceScriptProcessor: true,
+    getUserMedia: async () => ({ getTracks: () => [track] }),
+    onEnded: () => notices++,
+  });
+  await ears.start();
+  ended();
+  assert.equal(ears.running, false);
+  assert.equal(notices, 1);
+  await ears.start();
+  assert.equal(ears.running, true);
+  ears.stop();
+});

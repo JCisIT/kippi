@@ -111,7 +111,8 @@ button:focus-visible { outline: 4px solid #fff; outline-offset: 2px; }
   width: 72px; height: 72px; border-radius: 50%; background: #fff; font-size: 34px; display: grid; place-items: center;
   box-shadow: 0 6px 0 rgba(43, 19, 112, .35); flex: none;
 }
-.round.mic { opacity: .55; filter: grayscale(1); transition: transform .08s; }
+.round.mic small { font-size: 14px; font-weight: 900; }
+.round.mic { align-content: center; line-height: 1.1; transition: transform .08s; }
 .round.mic.on { opacity: 1; filter: none; background: #b9ffcf; box-shadow: 0 6px 0 #1f9d55; }
 .round.mic.heard { transform: scale(1.18); }
 .round:active { transform: translateY(4px); box-shadow: 0 2px 0 rgba(43, 19, 112, .35); }
@@ -249,7 +250,7 @@ input[type="range"] { width: 240px; height: var(--min); accent-color: var(--acce
 .rotate b { display: block; font-size: 70px; }
 @media (orientation: portrait) { .rotate { display: grid; } }
 
-.oops { position: fixed; left: 50%; bottom: calc(14px + var(--sab)); transform: translateX(-50%); z-index: 40; background: #fff; border-radius: 18px; padding: 10px 18px; font-weight: 800; box-shadow: 0 6px 0 rgba(43, 19, 112, .35); max-width: 90vw; }
+.oops { pointer-events: none; position: fixed; left: 50%; bottom: calc(14px + var(--sab)); transform: translateX(-50%); z-index: 40; background: #fff; border-radius: 18px; padding: 10px 18px; font-weight: 800; box-shadow: 0 6px 0 rgba(43, 19, 112, .35); max-width: 90vw; }
 
 @media (max-height: 700px) {
   .controls { min-height: 80px; }

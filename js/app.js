@@ -73,7 +73,11 @@ async function ensureEngine() {
     audio.band.setVolume(settings.volume);
   }
   if (!audio.ears) {
-    audio.ears = mods.createEars(audio.ctx);
+    audio.ears = mods.createEars(audio.ctx, { onEnded() {
+      stopMic();
+      audio.micFailed = true;
+      oops('Mic disconnected. Tap the microphone to retry.');
+    } });
     audio.ears.onHit(onEarsHit);
     if (audio.ears.setLatencyMs) audio.ears.setLatencyMs(settings.latencyMs);
   }
@@ -93,68 +97,82 @@ function prepareStyle(style) {
   return audio.styleReady;
 }
 
+let micRequest = null;
+let cancelMicRequest;
+let micSession = 0;
+
 function updateMicUi() {
   const b = $('btnMic');
-  if (!b) return;
-  b.classList.toggle('on', !!audio.micOn);
-  b.setAttribute('aria-pressed', String(!!audio.micOn));
+  b.classList.toggle('on', audio.micOn);
+  b.setAttribute('aria-pressed', String(audio.micOn));
+  b.setAttribute('aria-busy', String(!!micRequest));
+  $('micStatus').textContent = micRequest ? 'Wait…' : audio.micOn ? 'On' : audio.micFailed ? 'Retry' : 'Off';
+  $('optMic').setAttribute('aria-checked', String(settings.mic));
 }
 
 function micProblem(err) {
   const name = (err && err.name) || 'Error';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return '🎤 Mic is blocked. iPad Settings > Apps > Safari > Microphone > Allow, then tap 🎤 again.';
+    return 'Allow microphone access for this site in Safari, then tap Retry. You can still use the pads.';
   }
   if (name === 'NotFoundError') return '🎤 No microphone found on this device.';
   return `🎤 Mic did not start (${name}: ${(err && err.message) || 'unknown'}).`;
 }
 
-async function ensureMic() {
-  if (!settings.mic || audio.micFailed) return false;
-  if (audio.micOn) return true;
-  try {
-    await audio.ears.start();
+// Play, the mic button and calibration share one permission request.
+function ensureMic() {
+  if (micRequest) return micRequest;
+  if (!settings.mic || audio.micFailed || document.hidden) return Promise.resolve(false);
+  if (audio.micOn) return Promise.resolve(true);
+  const session = ++micSession;
+  unlockAudio();
+  const begin = audio.ears ? audio.ears.start() : ensureEngine().then(() => {
+    if (session === micSession) return audio.ears.start();
+  });
+  // A browser permission prompt can stay open indefinitely. Let pads work immediately on cancel.
+  const cancelled = new Promise(resolve => { cancelMicRequest = () => resolve(false); });
+  micRequest = Promise.race([begin.then(() => {
+    if (session !== micSession) return false;
     audio.micOn = true;
-    updateMicUi();
     return true;
-  } catch (err) {
-    console.warn('Kippi: mic unavailable', err);
+  }).catch((err) => {
+    if (session !== micSession) return false;
     audio.micFailed = true;
-    updateMicUi();
     oops(micProblem(err), 9000);
     return false;
-  }
+  }), cancelled]).finally(() => {
+    if (session === micSession) {
+      cancelMicRequest = null;
+      micRequest = null;
+      updateMicUi();
+    }
+  });
+  updateMicUi();
+  return micRequest;
 }
 
-/** The 🎤 button: asks for the mic directly inside the tap (iPad only shows its prompt from a tap). */
-function toggleMic() {
-  unlockAudio();
-  if (audio.micOn) {
-    settings.mic = false;
-    progress.setSetting('mic', false);
-    stopMic();
-    oops('🎤 Mic off. Tap the pads!');
-    return;
-  }
-  settings.mic = true;
-  progress.setSetting('mic', true);
+function setMicPreference(enabled) {
+  settings.mic = enabled;
+  progress.setSetting('mic', enabled);
   audio.micFailed = false;
-  const opt = $('optMic');
-  if (opt) opt.setAttribute('aria-checked', 'true');
-  const begin = audio.ears ? audio.ears.start() : ensureEngine().then(() => audio.ears.start());
-  begin.then(() => {
-    audio.micOn = true;
-    updateMicUi();
-    oops('🎤 Listening! Play your drums.');
-  }).catch((err) => {
-    console.warn('Kippi: mic unavailable', err);
-    updateMicUi();
-    oops(micProblem(err), 9000);
-  });
+  if (!enabled) stopMic();
+  else updateMicUi();
+}
+
+async function toggleMic() {
+  const enable = !audio.micOn && !micRequest;
+  setMicPreference(enable);
+  if (!enable) return oops('Mic off. Tap the pads!');
+  $('oops').hidden = true;
+  if (await ensureMic()) oops('Listening! Play your drums.');
 }
 
 function stopMic() {
-  try { audio.ears && audio.ears.stop(); } catch { /* ignore */ }
+  micSession++;
+  cancelMicRequest?.();
+  cancelMicRequest = null;
+  micRequest = null;
+  audio.ears?.stop();
   audio.micOn = false;
   updateMicUi();
 }
@@ -185,7 +203,7 @@ function chime() {
 let beatIndex = 0;
 let stageId = 'watch';
 let take = null; // running take
-let starting = false;
+let starting = null;
 let rafId = 0;
 let vq = []; // visual events queue [{time, kind, ...}]
 let cells = {}; // cells[drum][step]
@@ -288,7 +306,7 @@ function renderBeatHeader() {
 }
 
 function selectStage(id) {
-  if (take) stopTake();
+  stopTake();
   stageId = id;
   renderBeatHeader();
   setPips(0, getStage(id).bars, -1);
@@ -401,6 +419,9 @@ function buildPads() {
       padHit(drum, ev);
       p.classList.add('hit');
     });
+    p.addEventListener('click', (ev) => {
+      if (ev.detail === 0) padHit(drum, ev); // keyboard / assistive activation
+    });
     const up = () => p.classList.remove('hit');
     p.addEventListener('pointerup', up);
     p.addEventListener('pointercancel', up);
@@ -417,8 +438,10 @@ function eventAudioTime(ev) {
 
 function padHit(drum, ev) {
   unlockAudio();
-  if (!audio.ctx || !audio.band) {
-    ensureEngine().catch(() => {});
+  if (!audio.band) {
+    ensureEngine().then(() => {
+      if (!$('beat').hidden && !document.hidden) padHit(drum, ev);
+    }).catch(() => oops('Sound did not start. Tap again!'));
     return;
   }
   const t = eventAudioTime(ev);
@@ -452,29 +475,31 @@ function setPlayUi(running) {
 }
 
 async function startTake() {
-  if (starting) return;
-  if (take) {
+  if (starting || take) {
     stopTake();
     return;
   }
   unlockAudio(); // synchronous, inside the tap
-  starting = true;
-  $('btnPlay').disabled = true;
+  const request = starting = Symbol();
+  setPlayUi(true);
   try {
     await ensureEngine();
     await audio.styleReady;
+    if (starting !== request) return;
     const beat = curBeat();
     const stage = getStage(stageId);
     if (stage.scored) await ensureMic();
     // the screen may have changed while we waited (mic prompt)
-    if (curBeat() !== beat || stage !== getStage(stageId) || $('beat').hidden) return;
+    if (starting !== request || document.hidden || curBeat() !== beat || stage !== getStage(stageId) || $('beat').hidden) return;
     runTake(beat, stage);
   } catch (err) {
     console.error('Kippi: could not start', err);
     oops('😵 Sound did not start. Tap again!');
   } finally {
-    starting = false;
-    $('btnPlay').disabled = false;
+    if (starting === request) {
+      starting = null;
+      if (!take) setPlayUi(false);
+    }
   }
 }
 
@@ -562,6 +587,11 @@ function endTakeAudio() {
 }
 
 function stopTake() {
+  if (starting) {
+    starting = null;
+    setPlayUi(false);
+    if (micRequest) stopMic();
+  }
   if (!take) return;
   endTakeAudio();
   setPips(0, getStage(stageId).bars, -1);
@@ -628,19 +658,19 @@ function openSettings() {
 }
 
 function wireSettings() {
-  $('btnCloseSettings').addEventListener('click', () => ($('settings').hidden = true));
+  function closeSettings() {
+    $('settings').hidden = true;
+    stopMic();
+  }
+  $('btnCloseSettings').addEventListener('click', closeSettings);
   $('settings').addEventListener('click', (e) => {
-    if (e.target === $('settings')) $('settings').hidden = true;
+    if (e.target === $('settings')) closeSettings();
   });
 
   $('btnMic').addEventListener('click', toggleMic);
 
   $('optMic').addEventListener('click', () => {
-    settings.mic = !settings.mic;
-    progress.setSetting('mic', settings.mic);
-    $('optMic').setAttribute('aria-checked', String(settings.mic));
-    audio.micFailed = false;
-    if (!settings.mic) stopMic();
+    setMicPreference(!settings.mic);
   });
 
   $('optVol').addEventListener('input', (e) => {
@@ -655,19 +685,28 @@ function wireSettings() {
     const btn = $('btnCal');
     btn.disabled = true;
     try {
-      await ensureEngine();
-      status.textContent = 'Listening… keep the room quiet';
+      if (!settings.mic) {
+        status.textContent = 'Turn on Microphone first';
+        return;
+      }
       audio.micFailed = false;
+      status.textContent = 'Waiting for microphone…';
+      if (!await ensureMic()) {
+        status.textContent = 'Microphone unavailable';
+        return;
+      }
+      const session = micSession;
+      status.textContent = 'Listening… keep the room quiet';
       const ms = Math.round(await audio.ears.calibrate());
+      if (session !== micSession) return;
       settings.latencyMs = ms;
       progress.setSetting('latencyMs', ms);
-      audio.micOn = true; // calibrate() opened the mic
-      updateMicUi();
       status.textContent = `Saved: ${ms} ms`;
     } catch (err) {
       console.warn('Kippi: calibration failed', err);
       status.textContent = 'Could not use the mic';
     } finally {
+      if (!$('settings').hidden) stopMic();
       btn.disabled = false;
     }
   });
@@ -724,8 +763,8 @@ function wireSettings() {
   gear.addEventListener('pointerleave', cancel);
   gear.addEventListener('contextmenu', (e) => e.preventDefault());
   // keyboard users (desktop testing): Enter opens directly
-  gear.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') openSettings();
+  gear.addEventListener('click', (e) => {
+    if (e.detail === 0) openSettings();
   });
 }
 

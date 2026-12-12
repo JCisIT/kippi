@@ -288,6 +288,8 @@ export function createEars(audioCtx, opts = {}) {
   let level = 0;
   let running = false;
   let starting = null;
+  let generation = 0;
+  let workletReady = false;
   let calibrating = false;
   let mode = 'idle'; // 'worklet' | 'script' | 'idle'
   let stream = null;
@@ -338,7 +340,7 @@ export function createEars(audioCtx, opts = {}) {
     running = false;
   }
 
-  async function doStart() {
+  async function doStart(id) {
     if (audioCtx.state === 'suspended' && audioCtx.resume) {
       try {
         const p = audioCtx.resume();
@@ -353,11 +355,23 @@ export function createEars(audioCtx, opts = {}) {
         ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
         : null);
     if (!gum) throw new Error('Microphone not available (needs HTTPS and a browser that allows it)');
-    stream = await gum({
+    const input = await gum({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 1 } },
       video: false,
     });
+    if (id !== generation) {
+      for (const track of input.getTracks()) track.stop();
+      throw new Error('Microphone request cancelled');
+    }
+    stream = input;
     try {
+      for (const track of input.getTracks()) {
+        track.addEventListener?.('ended', () => {
+          if (id !== generation) return;
+          stop();
+          opts.onEnded?.();
+        }, { once: true });
+      }
       source = audioCtx.createMediaStreamSource(stream);
       sink = audioCtx.createGain();
       sink.gain.value = 0; // keeps the node pulled by the graph without playing the mic through the speaker
@@ -366,8 +380,12 @@ export function createEars(audioCtx, opts = {}) {
       const AWN = opts.AudioWorkletNode || (typeof AudioWorkletNode !== 'undefined' ? AudioWorkletNode : null);
       if (!opts.forceScriptProcessor && AWN && audioCtx.audioWorklet && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
         try {
-          workletUrl = URL.createObjectURL(new Blob([workletSource()], { type: 'application/javascript' }));
-          await audioCtx.audioWorklet.addModule(workletUrl);
+          if (!workletReady) {
+            workletUrl = URL.createObjectURL(new Blob([workletSource()], { type: 'application/javascript' }));
+            await audioCtx.audioWorklet.addModule(workletUrl);
+            if (id !== generation) throw new Error('Microphone request cancelled');
+            workletReady = true;
+          }
           node = new AWN(audioCtx, WORKLET_NAME, {
             numberOfInputs: 1,
             numberOfOutputs: 1,
@@ -382,6 +400,7 @@ export function createEars(audioCtx, opts = {}) {
           };
           mode = 'worklet';
         } catch (err) {
+          if (id !== generation) throw err;
           node = null; // fall through to ScriptProcessor
           if (workletUrl && URL.revokeObjectURL) URL.revokeObjectURL(workletUrl);
           workletUrl = null;
@@ -406,7 +425,7 @@ export function createEars(audioCtx, opts = {}) {
       sink.connect(audioCtx.destination);
       running = true;
     } catch (err) {
-      teardown();
+      if (id === generation) teardown();
       throw err;
     }
   }
@@ -414,20 +433,17 @@ export function createEars(audioCtx, opts = {}) {
   function start() {
     if (running) return Promise.resolve();
     if (!starting) {
-      starting = doStart().then(
-        () => {
-          starting = null;
-        },
-        (err) => {
-          starting = null;
-          throw err;
-        }
-      );
+      const id = ++generation;
+      starting = doStart(id).finally(() => {
+        if (id === generation) starting = null;
+      });
     }
     return starting;
   }
 
   function stop() {
+    generation++;
+    starting = null;
     teardown();
   }
 
