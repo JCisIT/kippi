@@ -3,6 +3,7 @@
 import { BEATS, STAGES, DRUMS, COUNT_IN_BEATS, getStage, stageBpm, beatForStage, feedbackFor } from './lessons.js';
 import { createClock, expectedOnsets, barSeconds } from './clock.js';
 import { createProgress } from './progress.js';
+import { prepareHits, scoreSteady } from './take.js';
 
 // ---- switches ------------------------------------------------------------------------------------------
 // One constant: false = real modules (js/ears.js, js/score.js, js/music.js); true = js/dev-stubs/*.
@@ -523,15 +524,16 @@ function finishTake() {
     const bf = beatForStage(beat, stage);
     const expected = expectedOnsets(bf, stage.bars).map((o) => ({ time: o.time }));
     const span = stage.bars * t.barDur;
-    // mic hits arrive late by the round-trip latency (calibrated); taps do not. Fix that here, score with latencyMs 0.
-    const lat = settings.latencyMs / 1000;
-    const played = t.played
-      .map((h) => (h.src === 'tap' ? h.t : h.t - lat) - t.t0)
-      .filter((x) => x >= -0.15 && x <= span + 0.15)
-      .sort((a, b) => a - b);
+    // one hit per musical moment; taps and mic hits are each corrected for their own delay (see take.js)
+    const played = prepareHits(t.played, {
+      t0: t.t0,
+      span,
+      micLatency: settings.latencyMs / 1000,
+      outLatency: audio.ctx.outputLatency || 0,
+    });
     let result = null;
     try {
-      result = audio.mods.scoreTake(expected, played, { windowMs: 70, latencyMs: 0, bars: stage.bars, barSec: t.barDur });
+      result = scoreSteady(audio.mods.scoreTake, expected, played, { windowMs: 90, bars: stage.bars, barSec: t.barDur });
     } catch (err) {
       console.error('Kippi: scoring failed', err);
     }

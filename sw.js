@@ -1,7 +1,7 @@
 // Kippi service worker: works offline after the first load.
 // Precache the app shell; any other same-origin file (e.g. helper modules) is cached the first time it loads.
-// Strategy: stale-while-revalidate (instant + offline, updates arrive on the next launch). Bump CACHE to force a refresh.
-const CACHE = 'kippi-v1';
+// Strategy: network first, cache when offline. Bump CACHE to force a refresh.
+const CACHE = 'kippi-v2';
 
 const SHELL = [
   './',
@@ -12,6 +12,7 @@ const SHELL = [
   './js/lessons.js',
   './js/clock.js',
   './js/progress.js',
+  './js/take.js',
   './js/score.js',
   './js/ears.js',
   './js/music.js',
@@ -56,12 +57,10 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => null);
-      if (cached) {
-        event.waitUntil(network);
-        return cached;
-      }
+      // network first so fixes show up right away; the cache is for offline
       const res = await network;
       if (res) return res;
+      if (cached) return cached;
       if (req.mode === 'navigate') {
         const shell = await cache.match('./index.html');
         if (shell) return shell;
