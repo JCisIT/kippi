@@ -265,6 +265,7 @@ function renderBeatHeader() {
   $('beatEmoji').textContent = b.emoji;
   $('beatName').textContent = b.name;
   $('beatTempo').textContent = `♩ ${stageBpm(b, stageId)}`;
+  $('led').textContent = String(stageBpm(b, stageId));
   const nav = $('stages');
   nav.innerHTML = '';
   STAGES.forEach((s) => {
@@ -389,8 +390,9 @@ function confetti() {
 function buildPads() {
   const pads = $('pads');
   pads.innerHTML = '';
-  for (const drum of DRUMS) {
-    const row = ROWS[drum];
+  // four quarters like a real multipad: hi-hat, snare, kick, plus a free crash pad
+  for (const drum of [...DRUMS, 'openhat']) {
+    const row = ROWS[drum] || { icon: '💥', color: '#b06cff', label: 'Crash' };
     const p = el('button', 'pad', row.icon);
     p.style.setProperty('--rc', row.color);
     p.setAttribute('aria-label', row.label);
@@ -774,6 +776,9 @@ function boot() {
 
   renderHome();
   show('home');
+  // dev aid: ?beat=0 opens a beat straight away
+  const qb = new URLSearchParams(location.search).get('beat');
+  if (qb !== null && BEATS[Number(qb)]) openBeat(Number(qb));
 }
 
 boot();

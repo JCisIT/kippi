@@ -42,16 +42,25 @@
         <div id="countdown" class="countdown" aria-hidden="true"></div>
       </section>
 
-      <section class="controls">
-        <button id="btnPlay" class="play" aria-label="Start">▶</button>
-        <div class="fbwrap">
-          <div id="feedback" class="feedback" aria-live="polite"></div>
-          <div id="pips" class="pips" aria-hidden="true"></div>
-        </div>
-        <button id="btnNext" class="next" aria-label="Next" hidden>🔓</button>
-      </section>
+      <div class="deck">
+        <section class="controls">
+          <button id="btnPlay" class="play" aria-label="Start">▶</button>
+          <div class="fbwrap">
+            <div id="feedback" class="feedback" aria-live="polite"></div>
+            <div id="pips" class="pips" aria-hidden="true"></div>
+          </div>
+          <button id="btnNext" class="next" aria-label="Next" hidden>🔓</button>
+        </section>
 
-      <section id="pads" class="pads" aria-label="Drum pads"></section>
+        <section class="unit" aria-label="Drum pad">
+          <div class="unit-head" aria-hidden="true">
+            <i class="unit-dot"></i>
+            <span id="led" class="led">80</span>
+            <i class="unit-knob"></i>
+          </div>
+          <div id="pads" class="pads"></div>
+        </section>
+      </div>
     </main>
   </div>
 
