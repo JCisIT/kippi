@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Kippi">
+  <meta name="theme-color" content="#4b21c9">
+  <meta name="format-detection" content="telephone=no">
+  <title>Kippi</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app">
+    <!-- HOME: six beat cards -->
+    <main id="home" class="screen">
+      <header class="home-head">
+        <h1 class="logo" aria-label="Kippi">Kip<span>pi</span> 🥁</h1>
+        <button id="btnGear" class="gear" aria-label="Grown-ups: settings (hold)">
+          <span class="gear-ico">⚙️</span><i class="gear-ring"></i><b class="gear-hint" id="gearHint">Hold ⏱</b>
+        </button>
+      </header>
+      <div id="cards" class="cards"></div>
+    </main>
+
+    <!-- BEAT screen -->
+    <main id="beat" class="screen" hidden>
+      <header class="topbar">
+        <button id="btnBack" class="round back" aria-label="Home">🏠</button>
+        <div class="beat-title"><span id="beatEmoji" class="beat-emoji"></span><span id="beatName" class="beat-name"></span><span id="beatTempo" class="beat-tempo"></span></div>
+        <nav id="stages" class="stages" aria-label="Stages"></nav>
+      </header>
+
+      <section class="gridwrap">
+        <div id="grid" class="grid" role="img" aria-label="Beat grid"></div>
+        <div id="countdown" class="countdown" aria-hidden="true"></div>
+      </section>
+
+      <section class="controls">
+        <button id="btnPlay" class="play" aria-label="Start">▶</button>
+        <div class="fbwrap">
+          <div id="feedback" class="feedback" aria-live="polite"></div>
+          <div id="pips" class="pips" aria-hidden="true"></div>
+        </div>
+        <button id="btnNext" class="next" aria-label="Next" hidden>🔓</button>
+      </section>
+
+      <section id="pads" class="pads" aria-label="Drum pads"></section>
+    </main>
+  </div>
+
+  <!-- Grown-up settings -->
+  <div id="settings" class="settings" hidden>
+    <div class="panel" role="dialog" aria-labelledby="setTitle">
+      <h2 id="setTitle">Grown-up settings</h2>
+      <div class="row">
+        <label for="optMic">Microphone (listen to the real drums)</label>
+        <button id="optMic" class="switch" role="switch" aria-checked="true"><i></i></button>
+      </div>
+      <div class="row">
+        <label for="optVol">Backing track volume</label>
+        <input id="optVol" type="range" min="0" max="1" step="0.05" value="0.8">
+      </div>
+      <div class="row">
+        <label for="btnCal">Calibrate latency<small id="calStatus"></small></label>
+        <button id="btnCal" class="btn">Calibrate</button>
+      </div>
+      <div class="row">
+        <label for="btnReset">Reset all stars</label>
+        <button id="btnReset" class="btn danger">Reset</button>
+      </div>
+      <button id="btnCloseSettings" class="btn primary wide">Done</button>
+    </div>
+  </div>
+
+  <div id="rotate" class="rotate" aria-hidden="true"><span>📱</span><b>↻</b></div>
+  <div id="oops" class="oops" hidden></div>
+
+  <noscript><p style="padding:24px;font:20px sans-serif">Kippi needs JavaScript.</p></noscript>
+  <script nomodule>document.body.insertAdjacentHTML('afterbegin','<p style="padding:24px;font:20px sans-serif">Kippi needs a newer iPad (iPadOS 15 or later).</p>');</script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

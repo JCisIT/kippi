@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kippi band demo</title>
+<style>
+  :root { color-scheme: dark; --bg: #14122b; --card: #231f4a; --ink: #fff7e0; --hot: #ff5fa2; --sun: #ffd23f; --mint: #3ee6b0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink); font: 18px/1.3 system-ui, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 26px; }
+  p.hint { margin: 0 0 14px; opacity: .7; font-size: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; align-items: center; }
+  button { font: inherit; color: var(--ink); background: var(--card); border: 3px solid transparent; border-radius: 16px; min-height: 64px; min-width: 64px; padding: 8px 18px; touch-action: manipulation; }
+  button.on { border-color: var(--sun); background: #3a3380; }
+  button.big { min-width: 160px; font-size: 24px; background: var(--hot); }
+  button.big.playing { background: #c0392b; }
+  label { display: flex; align-items: center; gap: 10px; }
+  input[type=range] { width: 220px; height: 40px; }
+  .val { min-width: 56px; font-variant-numeric: tabular-nums; color: var(--sun); }
+  #pos { font-size: 28px; color: var(--mint); font-variant-numeric: tabular-nums; min-width: 180px; }
+  #status { opacity: .7; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>Kippi band demo</h1>
+<p class="hint">Tap a loop to hear it. Serve over http (e.g. <code>python3 -m http.server</code>) — ES modules do not load from file://.</p>
+
+<div class="row" id="styles"></div>
+<div class="row" id="loops"></div>
+
+<div class="row">
+  <label>Tempo <input id="bpm" type="range" min="50" max="160" value="100"><span class="val" id="bpmv">100</span></label>
+  <label>Swing <input id="swing" type="range" min="0" max="0.33" step="0.01" value="0.25"><span class="val" id="swingv">0.25</span></label>
+  <label>Volume <input id="vol" type="range" min="0" max="1" step="0.01" value="0.8"><span class="val" id="volv">0.80</span></label>
+</div>
+<div class="row">
+  <label><input id="drumsOn" type="checkbox" checked style="width:28px;height:28px"> Demo drums</label>
+  <label><input id="countOn" type="checkbox" checked style="width:28px;height:28px"> Count-in</label>
+  <button class="big" id="play">▶ Play</button>
+  <span id="pos"></span>
+</div>
+<div id="status"></div>
+
+<script type="module">
+import { createBand, beatTime } from './js/music.js';
+
+const $ = (id) => document.getElementById(id);
+const Ctx = window.AudioContext || window.webkitAudioContext;
+let ctx = null, band = null;
+let style = 'swing', loopIdx = 0, run = null, drumTimer = null, raf = 0;
+
+function ensureAudio() {
+  if (!ctx) { ctx = new Ctx({ latencyHint: 'interactive' }); band = createBand(ctx); band.setVolume(+$('vol').value); }
+  if (ctx.state !== 'running') ctx.resume();
+}
+
+function buildButtons() {
+  const probe = band ? band : null;
+  const names = { swing: '🎷 Electro swing', chip: '👾 Chiptune' };
+  $('styles').innerHTML = '';
+  for (const s of ['swing', 'chip']) {
+    const b = document.createElement('button');
+    b.textContent = names[s]; b.className = s === style ? 'on' : '';
+    b.onclick = () => { style = s; loopIdx = 0; buildButtons(); if (run) start(); };
+    $('styles').appendChild(b);
+  }
+  $('loops').innerHTML = '';
+  const loops = LOOP_NAMES[style];
+  loops.forEach((l, i) => {
+    const b = document.createElement('button');
+    b.textContent = `${i + 1}. ${l.name} (${l.bars} bars)`; b.className = i === loopIdx ? 'on' : '';
+    b.onclick = () => { loopIdx = i; buildButtons(); start(); };
+    $('loops').appendChild(b);
+  });
+}
+
+// loop names without needing an AudioContext (pure data module)
+import { getLoops } from './js/music-data.js';
+const LOOP_NAMES = { swing: getLoops('swing'), chip: getLoops('chip') };
+
+// demo drums: a plain rock beat on the same grid (kick 1 & 3, snare 2 & 4, 8th hats), swung with the band
+const DRUM_STEPS = [
+  [0, 'kick'], [0, 'hihat'], [0.5, 'hihat'], [1, 'hihat'], [1, 'snare'], [1.5, 'hihat'],
+  [2, 'kick'], [2, 'hihat'], [2.5, 'hihat'], [3, 'hihat'], [3, 'snare'], [3.5, 'hihat'],
+];
+function startDrums(r, bpm, swing) {
+  stopDrums();
+  let bar = 0;
+  const pump = () => {
+    const horizon = ctx.currentTime + 0.3;
+    for (;;) {
+      const barStart = r.start + bar * r.barDur;
+      if (barStart > horizon + r.barDur) break;
+      for (const [beat, d] of DRUM_STEPS) {
+        const t = r.start + bar * r.barDur + beatTime(beat, { bpm, swing });
+        if (t >= (pump.last ?? -1) && t < horizon) band.drums.hit(d, t, d === 'hihat' && beat % 1 ? 0.6 : 1);
+      }
+      if (barStart + r.barDur > horizon) break;
+      bar++;
+    }
+    pump.last = horizon;
+  };
+  pump.last = r.start - 0.001;
+  pump();
+  drumTimer = setInterval(pump, 40);
+}
+function stopDrums() { if (drumTimer) { clearInterval(drumTimer); drumTimer = null; } }
+
+function start() {
+  ensureAudio();
+  const bpm = +$('bpm').value, swing = +$('swing').value;
+  band.load(style, loopIdx);
+  run = band.play(ctx.currentTime + 0.12, { bpm, swing, countIn: $('countOn').checked ? 4 : 0 });
+  stopDrums();
+  if ($('drumsOn').checked) startDrums(run, bpm, swing);
+  $('play').textContent = '■ Stop'; $('play').classList.add('playing');
+  $('status').textContent = `${run.loop.name} — ${bpm} bpm, swing ${swing}`;
+  cancelAnimationFrame(raf); tickPos();
+}
+function stop() {
+  stopDrums(); if (band) band.stop(); run = null;
+  $('play').textContent = '▶ Play'; $('play').classList.remove('playing'); $('pos').textContent = '';
+  cancelAnimationFrame(raf);
+}
+function tickPos() {
+  if (!run) return;
+  const t = ctx.currentTime - run.start;
+  const beats = t / run.beatDur;
+  if (t >= 0) {
+    const bar = Math.floor(beats / 4) % run.loop.bars + 1;
+    $('pos').textContent = `bar ${bar}/${run.loop.bars}  beat ${Math.floor(beats % 4) + 1}`;
+  } else {
+    $('pos').textContent = `count-in ${Math.ceil(-t / run.beatDur)}`;
+  }
+  raf = requestAnimationFrame(tickPos);
+}
+
+$('play').onclick = () => { if (run) stop(); else start(); };
+$('bpm').oninput = () => { $('bpmv').textContent = $('bpm').value; };
+$('bpm').onchange = () => { if (run) start(); };
+$('swing').oninput = () => { $('swingv').textContent = (+$('swing').value).toFixed(2); };
+$('swing').onchange = () => { if (run) start(); };
+$('vol').oninput = () => { $('volv').textContent = (+$('vol').value).toFixed(2); if (band) band.setVolume(+$('vol').value); };
+
+buildButtons();
+window.__kippiDemo = { start, stop, get ctx() { return ctx; }, get band() { return band; } };
+</script>
+</body>
+</html>
