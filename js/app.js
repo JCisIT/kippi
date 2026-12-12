@@ -1,6 +1,7 @@
 // Kippi app: UI + wiring. Logic lives in lessons.js / clock.js / progress.js (pure); audio + mic modules are
 // loaded from ears.js / score.js / music.js (see SPEC.md for their contracts).
-import { BEATS, STAGES, DRUMS, COUNT_IN_BEATS, getStage, stageBpm, beatForStage, feedbackFor } from './lessons.js';
+import { BEATS, COUNT_IN_BEATS, feedbackFor } from './lessons.js';
+import { STAGES, getStage, rhythmBeat, bestStreak } from './rhythm.js';
 import { createClock, expectedOnsets, barSeconds } from './clock.js';
 import { createProgress } from './progress.js';
 import { prepareHits, scoreSteady } from './take.js';
@@ -9,16 +10,6 @@ import { prepareHits, scoreSteady } from './take.js';
 // One constant: false = real modules (js/ears.js, js/score.js, js/music.js); true = js/dev-stubs/*.
 // (Also: open the page with ?stubs=1 to force the stand-ins while developing.)
 const USE_STUBS = false;
-// Soft click on every beat in the slow stage (the mic may hear it; set false if the ears get confused).
-const SLOW_CLICK = true;
-
-const ROWS = {
-  hihat: { icon: '✨', color: 'var(--hihat)', label: 'Hi-hat' },
-  snare: { icon: '🥁', color: 'var(--snare)', label: 'Snare' },
-  kick: { icon: '🦶', color: 'var(--kick)', label: 'Kick' },
-};
-const STAGE_STAR = { watch: '👀', slow: '🐢', full: '🚀' };
-
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, html) => {
   const e = document.createElement(tag);
@@ -31,7 +22,7 @@ const progress = createProgress();
 let settings = progress.settings;
 
 // ---- audio engine (created after the first tap: iOS) ----------------------------------------------------
-const audio = { ctx: null, band: null, ears: null, style: null, styleReady: null, micOn: false, micFailed: false };
+const audio = { ctx: null, band: null, ears: null, styleReady: null, micOn: false, micFailed: false };
 
 async function loadModules() {
   const stubs = USE_STUBS || new URLSearchParams(location.search).has('stubs');
@@ -88,10 +79,7 @@ async function ensureEngine() {
 function prepareStyle(style) {
   audio.styleReady = (async () => {
     await ensureEngine();
-    if (audio.style !== style) {
-      await audio.band.load(style);
-      audio.style = style;
-    }
+    await audio.band.load(style, beatIndex);
   })();
   audio.styleReady.catch((err) => console.error('Kippi: could not load style', err));
   return audio.styleReady;
@@ -191,6 +179,7 @@ function tone(type, freq, t, dur, vol) {
   g.connect(ctx.destination);
   o.start(t);
   o.stop(t + dur + 0.02);
+  return o;
 }
 const click = (t, accent, vol = 0.45) => tone('square', accent ? 1600 : 1100, t, 0.045, vol);
 function chime() {
@@ -206,10 +195,6 @@ let take = null; // running take
 let starting = null;
 let rafId = 0;
 let vq = []; // visual events queue [{time, kind, ...}]
-let cells = {}; // cells[drum][step]
-let hdrs = [];
-let phStep = -1;
-
 const curBeat = () => BEATS[beatIndex];
 
 // ---- toast ------------------------------------------------------------------------------------------------
@@ -262,8 +247,6 @@ function openBeat(i) {
   const b = curBeat();
   stageId = progress.nextStage(b.id);
   show('beat');
-  buildGrid(b);
-  buildPads();
   renderBeatHeader();
   setFeedback(null);
   $('btnNext').hidden = true;
@@ -282,25 +265,16 @@ function renderBeatHeader() {
   const b = curBeat();
   $('beatEmoji').textContent = b.emoji;
   $('beatName').textContent = b.name;
-  $('beatTempo').textContent = `♩ ${stageBpm(b, stageId)}`;
-  $('led').textContent = String(stageBpm(b, stageId));
+  $('beatTempo').textContent = '♩ ' + rhythmBeat(b, getStage(stageId)).bpm;
+  resetLane();
   const nav = $('stages');
   nav.innerHTML = '';
   STAGES.forEach((s) => {
-    const unlocked = progress.stageUnlocked(b.id, s.id);
-    const btn = el('button', 'stage' + (s.id === stageId ? ' active' : '') + (unlocked ? '' : ' locked'));
+    const btn = el('button', 'stage' + (s.id === stageId ? ' active' : ''));
     btn.dataset.stage = s.id;
-    btn.setAttribute('aria-label', s.id);
-    btn.innerHTML = `${s.icon}<span class="st ${progress.hasStar(b.id, s.id) ? 'done' : ''}">⭐</span>`;
-    btn.addEventListener('click', () => {
-      if (!unlocked) {
-        btn.classList.remove('nudge');
-        void btn.offsetWidth;
-        btn.classList.add('nudge');
-        return;
-      }
-      selectStage(s.id);
-    });
+    btn.setAttribute('aria-pressed', String(s.id === stageId));
+    btn.innerHTML = s.name + (progress.hasStar(b.id, s.id) ? '<span class="st done">⭐</span>' : '');
+    btn.addEventListener('click', () => selectStage(s.id));
     nav.appendChild(btn);
   });
 }
@@ -313,58 +287,66 @@ function selectStage(id) {
   setFeedback(null);
 }
 
-// ---- grid ------------------------------------------------------------------------------------------------
-function buildGrid(beat) {
-  const grid = $('grid');
-  grid.innerHTML = '';
-  cells = {};
-  hdrs = [];
-  phStep = -1;
-  grid.appendChild(el('div'));
-  for (let s = 0; s < beat.steps; s++) {
-    const isBeat = s % 4 === 0;
-    const h = el('div', 'hdr' + (isBeat ? ' beat' : '') + (isBeat && s > 0 ? ' g4' : ''), isBeat ? String(s / 4 + 1) : '·');
-    hdrs.push(h);
-    grid.appendChild(h);
-  }
-  for (const drum of DRUMS) {
-    const row = ROWS[drum];
-    const lab = el('div', 'lab', row.icon);
-    lab.style.setProperty('--rc', row.color);
-    grid.appendChild(lab);
-    cells[drum] = [];
-    for (let s = 0; s < beat.steps; s++) {
-      const on = beat.pattern[drum].includes(s);
-      const c = el('div', 'cell' + (on ? ' on' : '') + (s % 4 === 0 && s > 0 ? ' g4' : ''));
-      c.style.setProperty('--rc', row.color);
-      cells[drum].push(c);
-      grid.appendChild(c);
-    }
+function resetLane() {
+  const stage = getStage(stageId);
+  $('cue').textContent = stage.name;
+  $('hint').textContent = stage.hint;
+  $('stats').textContent = '';
+  $('boss').hidden = !stage.backing;
+  $('health').max = $('health').value = 1;
+  $('notes').replaceChildren();
+  $('ring').style.transform = '';
+  if (stage.id !== 'slow') {
+    for (const x of [18, 40, 62, 84]) $('notes').appendChild(noteAt(x));
   }
 }
 
-function setPlayhead(step) {
-  if (step === phStep) return;
-  const toggle = (s, on) => {
-    if (s < 0) return;
-    hdrs[s] && hdrs[s].classList.toggle('ph', on);
-    for (const d of DRUMS) cells[d] && cells[d][s] && cells[d][s].classList.toggle('ph', on);
-  };
-  toggle(phStep, false);
-  phStep = step;
-  toggle(step, true);
+function noteAt(x) {
+  const note = el('span', 'note', '★');
+  note.style.left = x + '%';
+  return note;
 }
 
-function popStep(step) {
-  const beat = curBeat();
-  for (const d of DRUMS) {
-    if (!beat.pattern[d].includes(step)) continue;
-    const c = cells[d][step];
-    c.classList.remove('pop');
-    void c.offsetWidth;
-    c.classList.add('pop');
-    setTimeout(() => c.classList.remove('pop'), 330);
+function moveNotes(t, now) {
+  const elapsed = now - t.t0;
+  const copy = t.stage.id === 'slow';
+  // A shrinking halo leads into the first answer beat without revealing the pattern.
+  if (copy && elapsed >= -60 / t.bpm) {
+    const scale = 1 + Math.max(0, -elapsed * t.bpm / 60);
+    $('ring').style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
   }
+  if (copy && elapsed >= 0) {
+    $('notes').hidden = true;
+    return;
+  }
+  t.notes.forEach((note, i) => {
+    const delta = t.expected[i].time - elapsed - (copy ? t.barDur : 0);
+    const x = 18 + 32 * delta * t.bpm / 60;
+    note.hidden = x < 0 || x > 108;
+    if (!note.hidden) note.style.left = x + '%';
+  });
+}
+
+function scoreRound(t) {
+  const played = prepareHits(t.played, {
+    t0: t.t0, span: t.stage.bars * t.barDur,
+    micLatency: settings.latencyMs / 1000, outLatency: audio.ctx.outputLatency || 0,
+  });
+  return scoreSteady(audio.mods.scoreTake, t.expected, played,
+    { windowMs: 100, bars: t.stage.bars, barSec: t.barDur });
+}
+
+function showHits(t, result) {
+  const matches = result.matches || [];
+  const hit = new Set(matches.map(m => m.expectedIndex));
+  t.notes.forEach((note, i) => note.classList.toggle('scored', hit.has(i)));
+  $('stats').textContent = result.hits + ' / ' + t.expected.length + '   🔥 Best ' + bestStreak(matches);
+  $('health').value = Math.max(0, $('health').max - result.hits);
+  if (result.hits > t.hits) {
+    $('ring').classList.add('hit');
+    setTimeout(() => $('ring').classList.remove('hit'), 130);
+  }
+  t.hits = result.hits;
 }
 
 function setPips(done, total, cur) {
@@ -404,30 +386,14 @@ function confetti() {
   }
 }
 
-// ---- pads (fallback input; also play the drum sound) ----------------------------------------------------
-function buildPads() {
-  const pads = $('pads');
-  pads.innerHTML = '';
-  // four quarters like a real multipad: hi-hat, snare, kick, plus a free crash pad
-  for (const drum of [...DRUMS, 'openhat']) {
-    const row = ROWS[drum] || { icon: '💥', color: '#b06cff', label: 'Crash' };
-    const p = el('button', 'pad', row.icon);
-    p.style.setProperty('--rc', row.color);
-    p.setAttribute('aria-label', row.label);
-    p.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault();
-      padHit(drum, ev);
-      p.classList.add('hit');
-    });
-    p.addEventListener('click', (ev) => {
-      if (ev.detail === 0) padHit(drum, ev); // keyboard / assistive activation
-    });
-    const up = () => p.classList.remove('hit');
-    p.addEventListener('pointerup', up);
-    p.addEventListener('pointercancel', up);
-    p.addEventListener('pointerleave', up);
-    pads.appendChild(p);
-  }
+function wirePad() {
+  $('pad').addEventListener('pointerdown', ev => {
+    ev.preventDefault();
+    padHit('snare', ev);
+  });
+  $('pad').addEventListener('click', ev => {
+    if (ev.detail === 0) padHit('snare', ev);
+  });
 }
 
 function eventAudioTime(ev) {
@@ -462,8 +428,9 @@ function onEarsHit(time, info) {
       setTimeout(() => b.classList.remove('heard'), 90);
     }
   }
-  if (!take || !take.recording) return;
+  if (!take || time < take.t0 - .15) return;
   take.played.push({ t: time, src: info && info.source === 'tap' ? 'tap' : 'mic' });
+  showHits(take, scoreRound(take));
 }
 
 // ---- takes ------------------------------------------------------------------------------------------------
@@ -488,7 +455,7 @@ async function startTake() {
     if (starting !== request) return;
     const beat = curBeat();
     const stage = getStage(stageId);
-    if (stage.scored) await ensureMic();
+    await ensureMic();
     // the screen may have changed while we waited (mic prompt)
     if (starting !== request || document.hidden || curBeat() !== beat || stage !== getStage(stageId) || $('beat').hidden) return;
     runTake(beat, stage);
@@ -506,10 +473,12 @@ async function startTake() {
 function runTake(beat, stage) {
   const ctx = audio.ctx;
   const band = audio.band;
-  const b = beatForStage(beat, stage);
+  const b = rhythmBeat(beat, stage);
   const spb = 60 / b.bpm;
   const barDur = barSeconds(b.bpm);
-  const t0 = ctx.currentTime + 0.3 + COUNT_IN_BEATS * spb;
+  const copy = stage.id === 'slow';
+  const start = ctx.currentTime + 0.3 + COUNT_IN_BEATS * spb;
+  const t0 = start + (copy ? barDur : 0);
   const tEnd = t0 + stage.bars * barDur;
 
   setFeedback(null);
@@ -520,28 +489,39 @@ function runTake(beat, stage) {
   if (ears && ears.clearPlayback) ears.clearPlayback();
   const mark = (t) => ears && ears.markPlayback && ears.markPlayback(t, { postMs: 60 });
 
+  const clicks = [];
   for (let i = 0; i < COUNT_IN_BEATS; i++) {
-    const tc = t0 - (COUNT_IN_BEATS - i) * spb;
-    click(tc, i === 0);
+    const tc = start - (COUNT_IN_BEATS - i) * spb;
+    clicks.push(click(tc, i === 0));
     mark(tc);
     vq.push({ time: tc, kind: 'count', n: i + 1 });
   }
 
+  const expected = expectedOnsets(b, stage.bars);
+  const notes = expected.map(() => noteAt(110));
+  $('notes').hidden = false;
+  $('notes').replaceChildren(...notes);
+  $('cue').textContent = copy ? 'Listen…' : 'Get ready!';
+  $('hint').textContent = copy ? 'My turn first' : 'Drum on your chair or tap below';
+  $('health').max = Math.ceil(expected.length * .85);
+  $('health').value = $('health').max;
   const clock = createClock(ctx, b);
   clock.onStep((step, time, bar) => {
-    if (bar >= stage.bars) return;
-    vq.push({ time, kind: 'step', step, bar });
-    if (!stage.scored) {
-      for (const d of DRUMS) if (beat.pattern[d].includes(step)) band.drums.hit(d, time);
+    if (copy && bar === 0) {
+      if (b.pattern.snare.includes(step)) {
+        band.drums.hit('snare', time);
+        mark(time);
+      }
+      if (step === 12) vq.push({ time, kind: 'ready' });
+      return;
     }
-    if (stage.click && SLOW_CLICK && step % 4 === 0) {
-      click(time, step === 0, 0.3);
-      mark(time);
-    }
+    const round = bar - Number(copy);
+    if (round < stage.bars && step === 0) vq.push({ time, kind: 'step', bar: round });
   });
 
-  take = { beat, stage, bpm: b.bpm, clock, t0, tEnd, barDur, played: [], recording: stage.scored };
-  clock.start(t0);
+  take = { beat, stage, bpm: b.bpm, clock, clicks, t0, barDur, played: [], expected, notes, hits: 0 };
+  showHits(take, scoreRound(take));
+  clock.start(start);
   if (stage.backing) band.play(t0, { bpm: b.bpm, swing: b.swing, bars: stage.bars });
   vq.push({ time: tEnd + 0.35, kind: 'end' });
 
@@ -555,15 +535,17 @@ function visualLoop() {
   rafId = requestAnimationFrame(visualLoop);
   const ctx = audio.ctx;
   const now = ctx.currentTime - (ctx.outputLatency ?? ctx.baseLatency ?? 0);
+  moveNotes(take, now);
   const due = vq.filter((e) => e.time <= now).sort((a, b) => a.time - b.time);
   if (!due.length) return;
   vq = vq.filter((e) => e.time > now);
   for (const e of due) {
     if (e.kind === 'count') showCount(e.n);
+    else if (e.kind === 'ready') $('hint').textContent = 'Your turn next!';
     else if (e.kind === 'step') {
-      setPlayhead(e.step);
+      $('cue').textContent = 'Your turn!';
+      if (take.stage.id === 'slow') $('hint').textContent = 'Repeat what you heard';
       setPips(e.bar, take.stage.bars, e.bar);
-      popStep(e.step);
     } else if (e.kind === 'end') {
       finishTake();
       return;
@@ -575,12 +557,14 @@ function endTakeAudio() {
   const t = take;
   if (!t) return null;
   take = null;
-  t.recording = false;
+
   t.clock.stop();
+  for (const sound of t.clicks) sound.stop();
   try { audio.band && audio.band.stop(); } catch { /* ignore */ }
   cancelAnimationFrame(rafId);
   vq = [];
-  setPlayhead(-1);
+  $('notes').hidden = false;
+  resetLane();
   setPlayUi(false);
   $('countdown').classList.remove('show');
   return t;
@@ -601,33 +585,21 @@ function finishTake() {
   const t = endTakeAudio();
   if (!t) return;
   const { beat, stage } = t;
-  let fb;
-  if (!stage.scored) {
-    progress.setStar(beat.id, stage.id);
-    fb = { kind: 'nice', emoji: '👏', text: 'Now you!', pass: true };
-  } else {
-    const bf = beatForStage(beat, stage);
-    const expected = expectedOnsets(bf, stage.bars).map((o) => ({ time: o.time }));
-    const span = stage.bars * t.barDur;
-    // one hit per musical moment; taps and mic hits are each corrected for their own delay (see take.js)
-    const played = prepareHits(t.played, {
-      t0: t.t0,
-      span,
-      micLatency: settings.latencyMs / 1000,
-      outLatency: audio.ctx.outputLatency || 0,
-    });
-    let result = null;
-    try {
-      result = scoreSteady(audio.mods.scoreTake, expected, played, { windowMs: 90, bars: stage.bars, barSec: t.barDur });
-    } catch (err) {
-      console.error('Kippi: scoring failed', err);
-    }
-    fb = feedbackFor(result);
-    if (fb.pass) progress.setStar(beat.id, stage.id);
-  }
+  const result = scoreRound(t);
+  const fb = feedbackFor(result);
+  if (fb.pass) progress.setStar(beat.id, stage.id);
   setPips(stage.bars, stage.bars, -1);
   setFeedback(fb);
   if (fb.pass) celebrate(beat, stage);
+  $('stats').textContent = Math.round(result.accuracy * 100) + '%   🔥 Best ' + bestStreak(result.matches || []);
+  $('cue').textContent = fb.pass ? (stage.backing ? 'Boss beaten!' : 'Star earned!') : 'Try again';
+  if (fb.pass && stage.backing && stageId === stage.id) $('health').value = 0;
+  if (!fb.pass && stage.backing) {
+    $('health').max = Math.ceil(t.expected.length * .85);
+    $('health').value = Math.max(1, $('health').max - result.hits);
+  }
+  if (result.extras && !fb.pass) $('hint').textContent = 'Leave a gap between hits';
+
 }
 
 function celebrate(beat, stage) {
@@ -771,6 +743,7 @@ function wireSettings() {
 // ---- boot --------------------------------------------------------------------------------------------------
 function boot() {
   wireSettings();
+  wirePad();
   $('btnBack').addEventListener('click', goHome);
   $('btnPlay').addEventListener('click', startTake);
   $('btnNext').addEventListener('click', () => {

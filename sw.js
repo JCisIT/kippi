@@ -1,7 +1,7 @@
 // Kippi service worker: works offline after the first load.
 // Precache the app shell; any other same-origin file (e.g. helper modules) is cached the first time it loads.
 // Strategy: network first, cache when offline. Bump CACHE to force a refresh.
-const CACHE = 'kippi-v5';
+const CACHE = 'kippi-v6';
 
 const SHELL = [
   './',
@@ -10,6 +10,7 @@ const SHELL = [
   './css/app.css',
   './js/app.js',
   './js/lessons.js',
+  './js/rhythm.js',
   './js/clock.js',
   './js/progress.js',
   './js/take.js',

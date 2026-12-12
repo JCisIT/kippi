@@ -20,7 +20,7 @@
     <!-- HOME: six beat cards -->
     <main id="home" class="screen">
       <header class="home-head">
-        <h1 class="logo" aria-label="Kippi">Kip<span>pi</span> 🥁</h1>
+        <h1 class="logo" aria-label="Kippi">Kip<span>pi</span> 🥁 Rhythm Rush</h1>
         <button id="btnGear" class="gear" aria-label="Grown-ups: settings (hold)">
           <span class="gear-ico">⚙️</span><i class="gear-ring"></i><b class="gear-hint" id="gearHint">Hold ⏱</b>
         </button>
@@ -37,30 +37,25 @@
         <button id="btnMic" class="round mic" aria-label="Microphone" aria-pressed="false"><span>🎤</span><small id="micStatus">Off</small></button>
       </header>
 
-      <section class="gridwrap">
-        <div id="grid" class="grid" role="img" aria-label="Beat grid"></div>
+      <section class="arena">
+        <div class="hud"><span id="cue"></span><span id="stats"></span></div>
+        <div id="boss" hidden>👾 <progress id="health" aria-label="Boss health"></progress></div>
+        <div class="lane">
+          <div id="ring"></div>
+          <div id="notes" aria-hidden="true"></div>
+        </div>
         <div id="countdown" class="countdown" aria-hidden="true"></div>
+        <div id="hint"></div>
       </section>
-
-      <div class="deck">
-        <section class="controls">
-          <button id="btnPlay" class="play" aria-label="Start">▶</button>
-          <div class="fbwrap">
-            <div id="feedback" class="feedback" aria-live="polite"></div>
-            <div id="pips" class="pips" aria-hidden="true"></div>
-          </div>
-          <button id="btnNext" class="next" aria-label="Next" hidden>🔓</button>
-        </section>
-
-        <section class="unit" aria-label="Drum pad">
-          <div class="unit-head" aria-hidden="true">
-            <i class="unit-dot"></i>
-            <span id="led" class="led">80</span>
-            <i class="unit-knob"></i>
-          </div>
-          <div id="pads" class="pads"></div>
-        </section>
-      </div>
+      <section class="controls">
+        <button id="btnPlay" class="play" aria-label="Start">▶</button>
+        <div class="fbwrap">
+          <div id="feedback" class="feedback" aria-live="polite"></div>
+          <div id="pips" class="pips" aria-hidden="true"></div>
+        </div>
+        <button id="btnNext" class="next" aria-label="Next" hidden>🔓</button>
+        <button id="pad" class="pad">🥁 Tap</button>
+      </section>
     </main>
   </div>
 
